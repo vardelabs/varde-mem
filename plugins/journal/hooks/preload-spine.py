@@ -28,9 +28,10 @@ RESOLUTION   The plugin bundles `vardemem` in its own `bin/`, and the hook
              selects WHICH journal vardemem reads (it walks up from cwd
              for `.vardemem.json`), not which tool runs.
 Budget       The spine claims at most SPINE_BUDGET bytes (see STATIC BUDGET).
-             Its own `--budget` is used to compress rather than to clip: a
-             read over the allowance is re-run with a derived line budget so
-             ancient history returns as rollups, and only then tail-fitted.
+             A read over the allowance is re-run as `read --preload`, at
+             the line budget vardemem owns for this hook and queues
+             rollups for, so ancient history returns as rollups rather
+             than being clipped, and only then tail-fitted.
 Failure      Silent-but-visible, never blocking. A read that times out or exits
              non-zero logs and injects one short note; it never fails the hook.
 Absent tool  A tenant with no spine resolves nothing
@@ -80,9 +81,6 @@ SPINE_BUDGET = 4 * 1024
 # Below this there is no room for a useful block, so skip rather than render a
 # header and two lines.
 SPINE_MIN_ALLOWANCE = 768
-# Floor on the derived `--budget`: the compression pass must not ask for so few
-# lines that the read is a header and a warning.
-SPINE_MIN_LINE_BUDGET = 8
 # Ceiling on one `vardemem read`. Local, file-only, ~0.05s on a 113-day spine.
 SPINE_TIMEOUT = 3.0
 # Defensive ceiling on captured stdout, so a pathological spine cannot pull an
@@ -523,11 +521,12 @@ def build_spine_block(cwd, allowance: int, outer_deadline: float) -> str:
     """The episodic-spine block, or "" for a clean no-op. Never raises.
 
     Two passes at most. The first runs the spine's own default budget. If that
-    overruns the allowance the second re-runs with a LINE budget derived from the
-    measured bytes-per-line, so ancient history comes back as the spine's own
-    rollups instead of being clipped off the front -- compression, not
-    truncation. `_fit_spine` is then the hard guarantee, since a derived budget
-    is an estimate and the ceiling is not.
+    overruns the allowance the second re-runs as `read --preload`, so ancient
+    history comes back as the spine's own rollups instead of being clipped off
+    the front -- compression, not truncation. The preload's line budget lives in
+    vardemem, which also queues the rollups it needs; a number chosen here would
+    ask for rollups `due` never names. `_fit_spine` is then the hard guarantee
+    for lines longer than the budget assumes.
 
     `outer_deadline` is the whole-hook wall clock only (`started + HOOK_BUDGET`).
     The read's own `SPINE_TIMEOUT` window is still started after
@@ -602,11 +601,8 @@ def build_spine_block(cwd, allowance: int, outer_deadline: float) -> str:
         if body_allowance < 0:
             return ""
         if len(text.encode("utf-8")) > body_allowance:
-            lines = [ln for ln in text.split("\n") if ln.strip()]
-            avg = max(1, len(text.encode("utf-8")) // max(1, len(lines)))
-            derived = max(SPINE_MIN_LINE_BUDGET, body_allowance // avg)
             second, _ = _run_spine_read(
-                script, cwd, ["--budget", str(derived)],
+                script, cwd, ["--preload"],
                 min(SPINE_TIMEOUT, read_deadline - time.monotonic()),
             )
             if second:

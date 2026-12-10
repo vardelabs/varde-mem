@@ -66,12 +66,12 @@ VardeMem prints the text to compress and takes one line back; it does not summar
 
 | Command | Does |
 | --- | --- |
-| `read [--budget N]` | The bounded read. Run it at session start. |
+| `read [--budget N \| --preload]` | The bounded read. Run it at session start. `--preload` reads at the session preload's budget. |
 | `missing` | Days with a journal file and no index line. |
 | `draft <date>` | That day's headers and body, to compress from. Writes nothing. |
 | `put <date> "..."` | Record, or rewrite, one day line. |
 | `put <date> "..." --rebuild` | Insert a day the tree has outgrown, or rewrite one a rollup already summarizes; drops the rollups it invalidates. |
-| `due [--all]` | Rollups the current read needs, smallest first. |
+| `due [--all]` | Rollups the reads need, smallest first. |
 | `roll <a>..<b> "..."` | Record one rollup. |
 | `grep <regex>` | Search day lines and rollups. |
 | `forget <a>..<b>` | Drop a bad rollup and everything built on it. |
@@ -79,7 +79,7 @@ VardeMem prints the text to compress and takes one line back; it does not summar
 | `owed [--since <iso\|@epoch>] [--surface <slug>] [--journal-surface <slug>] [--repo <path>]... [--threshold N] [--uncommitted]` | Whether work since the last Journal write has earned a Journal line. Prints JSON and always exits 0. See below. |
 | `selftest` | Property checks for the arithmetic and the config layer. Needs no journal. |
 
-`--budget N` applies to `read`, `due`, `roll`, and `put` alike, so a non-default budget keeps the queue and the read agreeing on which rollups the read needs.
+With no `--budget`, `due`, `roll`, and `put` queue the rollups that both the default read and the session preload (`read --preload`) need. `--budget N` applies to all four alike, so a non-default budget keeps the queue and the read agreeing on which rollups the read needs.
 
 ### `owed`
 
