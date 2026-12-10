@@ -548,11 +548,10 @@ BUDGET = 120       # lines a read may print
 # preload hook's byte allowance: ten lines of a 25-byte key, LINE_CHARS of text
 # and a newline, plus the summary and trailer lines. The hook asks for it by
 # name with `read --preload`, so the two cannot drift apart.
-PRELOAD_BUDGET = 10
-# Every budget a reader uses. With no --budget given, the write queue serves
-# all of them: a read at a budget the queue never fills withholds history
-# that no `due` will ever restore.
-READ_BUDGETS = (BUDGET, PRELOAD_BUDGET)
+PRELOAD_LINES = 10
+# The `--preload` flag as parse_budget returns it, resolved once the day count
+# is known.
+PRELOAD = "preload"
 LINE_CHARS = 280   # the longest one spine line may be
 RAW_MAX = 16       # rollups up to this many days are built from raw day lines
 
@@ -589,6 +588,20 @@ def real_date(s):
     except ValueError:
         return False
     return True
+
+
+def preload_budget(T):
+    """The preload's line budget for T days. Below floor_budget(T) no cover
+    fits, so the read would withhold its oldest line however many rollups
+    exist; growing to the floor costs a line of byte fit instead."""
+    return max(PRELOAD_LINES, floor_budget(T))
+
+
+def reader_budgets(T):
+    """Every budget a reader uses at T days. With no --budget given, the write
+    queue serves all of them: a read at a budget the queue never fills
+    withholds history that no `due` will ever restore."""
+    return (BUDGET, preload_budget(T))
 
 
 def floor_budget(T):
@@ -1461,7 +1474,7 @@ def roll_prompt(days, rollups, lo, hi, left):
 # ---------------------------------------------------------------- commands
 
 def parse_budget(args, verb):
-    """Pull `--budget N` or `--preload` off argv, returning the budget or None
+    """Pull `--budget N` or `--preload` off argv, returning N, PRELOAD, or None
     when neither is given. Shared by read/due/roll/put so the queue and the
     read agree: cover(T,40) blocks are ANCESTORS of cover(T,120) blocks, so a
     queue built for one budget never demands what a read at another needs."""
@@ -1469,7 +1482,7 @@ def parse_budget(args, verb):
     i = 0
     while i < len(args):
         if args[i] == "--preload":
-            budget = PRELOAD_BUDGET
+            budget = PRELOAD
             i += 1
             continue
         if args[i] == "--budget":
@@ -1484,24 +1497,26 @@ def parse_budget(args, verb):
     return rest, budget
 
 
-def queued_budgets(budget):
+def queued_budgets(budget, T):
     """The budgets the write queue serves: the one asked for, or every reader's."""
-    return READ_BUDGETS if budget is None else (budget,)
+    if budget is None:
+        return reader_budgets(T)
+    return (preload_budget(T) if budget == PRELOAD else budget,)
 
 
-def due_command(budget):
+def due_command(budget, T):
     """The `due` that queues the rollups a read at `budget` is missing."""
-    if budget in READ_BUDGETS:
+    if budget in reader_budgets(T):
         return "%s due" % ME
     return "%s due --budget %d" % (ME, budget)
 
 
 def cmd_read(args):
     args, budget = parse_budget(args, "read")
-    budget = budget or BUDGET
     if args:
         die("usage: %s read [--budget N | --preload]" % ME)
     days, rollups, problems_day, roll_bad = parse()
+    budget = queued_budgets(budget, len(days))[0]
     problems = problems_day + [r.msg for r in roll_bad]
     if problems:
         # A conflicted or hand-broken SPINE.md must not take the session-start
@@ -1667,7 +1682,7 @@ def cmd_read(args):
                 for k in gaps_stale:
                     print("!!   %s forget %s" % (ME, k))
             else:
-                print("!! Run: %s" % due_command(budget))
+                print("!! Run: %s" % due_command(budget, len(days)))
         else:
             # Every rollup that could help exists. The budget is simply below
             # what any tiling of this history can achieve, so pointing at `due`
@@ -1688,7 +1703,7 @@ def cmd_read(args):
                 print("  stale, drop it: %s forget %s" % (ME, k))
         if gaps_missing:
             print("  %d not yet written. Run: %s"
-                  % (len(gaps_missing), due_command(budget)))
+                  % (len(gaps_missing), due_command(budget, len(days))))
     else:
         print("%d lines, budget %d." % (len(lines), budget))
 
@@ -1823,7 +1838,7 @@ def cmd_put(args):
         days[at] = (date, text)
         save(days, rollups)
         print("Rewrote %s. %d days in the spine." % (date, len(days)))
-        todo = needed(days, rollups, queued_budgets(budget))
+        todo = needed(days, rollups, queued_budgets(budget, len(days)))
         if todo:
             print()
             print(roll_prompt(days, rollups, *todo[0], len(todo) - 1))
@@ -1859,7 +1874,7 @@ def cmd_put(args):
                    ME))
     save(days, rollups)
     print("Recorded %s. %d days in the spine." % (date, len(days)))
-    todo = needed(days, rollups, queued_budgets(budget))
+    todo = needed(days, rollups, queued_budgets(budget, len(days)))
     if todo:
         print()
         print(roll_prompt(days, rollups, *todo[0], len(todo) - 1))
@@ -1881,7 +1896,7 @@ def cmd_due(args):
               % spine_path().name)
         return
     todo = (all_pending(days, rollups) if every
-            else needed(days, rollups, queued_budgets(budget)))
+            else needed(days, rollups, queued_budgets(budget, len(days))))
     if not todo:
         print("Nothing due: the read fits the budget with the rollups it has."
               if not every else "Every rollup is built.")
@@ -1931,7 +1946,7 @@ def cmd_roll(args):
         save(days, rollups)
         print("%s rewritten (%d days)." % (args[0], hi - lo))
         return
-    want_first = needed(days, rollups, queued_budgets(budget))
+    want_first = needed(days, rollups, queued_budgets(budget, len(days)))
     todo = want_first + [b for b in all_pending(days, rollups)
                          if b not in want_first]
     if not todo:
@@ -1961,7 +1976,7 @@ def cmd_roll(args):
                          check(args[1]))
     save(days, rollups)
     print("%s saved." % want)
-    rest = needed(days, rollups, queued_budgets(budget))
+    rest = needed(days, rollups, queued_budgets(budget, len(days)))
     if rest:
         print()
         print(roll_prompt(days, rollups, *rest[0], len(rest) - 1))
@@ -2494,7 +2509,7 @@ def cmd_rules(args):
     if rest:
         die("usage: %s rules [--budget N]" % ME)
     listed = _recorded_rules(*_homes())
-    left = budget or BUDGET
+    left = budget if isinstance(budget, int) else BUDGET
     for i, (home, target, entries) in enumerate(listed):
         if left < 2:
             print("!! %d more home(s) past the budget: %s"
@@ -2768,14 +2783,14 @@ def cmd_selftest(args):
     unserved = []
     for N in (40, 130, 400, 1000):
         ds, rolls = days_of(N), {}
-        for lo, hi in needed(ds, rolls, READ_BUDGETS):
+        for lo, hi in needed(ds, rolls, reader_budgets(N)):
             rolls[key_of(ds, lo, hi)] = Roll(hi - lo, "", "x")
-        for b in READ_BUDGETS:
+        for b in reader_budgets(N):
             unserved += [(N, b) for lo, hi in cover(N, b)
                          if hi - lo > 1 and key_of(ds, lo, hi) not in rolls]
     check(not unserved, "the default queue serves every reader budget (N=40..1000)")
-    check(floor_budget(1023) <= PRELOAD_BUDGET,
-          "the preload budget can tile 1023 days of history")
+    short = [T for T in range(1, 5000) if len(cover(T, preload_budget(T))) > preload_budget(T)]
+    check(not short, "a drained preload read withholds nothing (T in 1..4999)")
 
     print("orphaned() / the append-only invariant:")
     # The fixture IS the test here. An earlier version spaced days one apart
