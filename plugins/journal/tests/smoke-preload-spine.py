@@ -5,7 +5,7 @@ Runs the SessionStart hook as a subprocess against throwaway trees, with a STUB
 `vardemem` the resolver is pointed at, so every assertion is about the
 hook's behaviour and none of them depends on a real journal's content.
 
-The stub honours `--budget N` the way the real tool does (fewer, denser lines),
+The stub honours `--preload` the way the real tool does (fewer, denser lines),
 which is what lets the compression pass be exercised without a real vault.
 
 Covers, in order:
@@ -107,14 +107,14 @@ def check(cond, label):
 
 # A stand-in for the real installed `vardemem read`. Prints a header then N day lines
 # oldest-first, mirroring the real tool's shape closely enough that the hook's
-# fit and compression logic are exercised for real: `--budget N` yields FEWER
+# fit and compression logic are exercised for real: `--preload` yields FEWER
 # lines, which is the property the compression pass depends on.
 STUB_SPINE = r'''#!/usr/bin/env python3
 import os, sys
 args = sys.argv[1:]
 budget = 120
-if "--budget" in args:
-    budget = int(args[args.index("--budget") + 1])
+if "--preload" in args:
+    budget = 10
 DAYS = 200
 n = min(DAYS, budget)
 print("Journal spine: %d days recorded, DAY-000 to DAY-%03d." % (DAYS, DAYS - 1))
@@ -142,15 +142,15 @@ BROKEN_SPINE = ('#!/usr/bin/env python3\n'
 # Day lines padded with long `=` runs: large RAW (pre-sanitization), tiny once
 # sanitized (`===...` collapses to `=`). Proves the compression decision is
 # driven by SANITIZED length, not raw:
-# ignoring `--budget` unless asked keeps every day present on the
+# ignoring `--preload` unless asked keeps every day present on the
 # FIRST read regardless of budget, so this stub only shows a day missing if a
 # SECOND (compressed, budget-limited) read happened at all.
 HEAVY_RUN_SPINE = r'''#!/usr/bin/env python3
 import sys
 args = sys.argv[1:]
 budget = 999
-if "--budget" in args:
-    budget = int(args[args.index("--budget") + 1])
+if "--preload" in args:
+    budget = 10
 DAYS = 50
 n = min(DAYS, budget)
 print("Journal spine: %d days recorded, DAY-000 to DAY-%03d." % (DAYS, DAYS - 1))
@@ -162,7 +162,7 @@ for i in range(DAYS - n, DAYS):
 
 def malicious_spine(days, budget_default):
     """Every day line carries a fake banner AND a fake code fence. `days` and
-    `budget_default` (the default when no `--budget` is passed) control
+    `budget_default` (the default when no `--preload` is passed) control
     whether the FIRST read alone already exceeds the inline budget: a small
     `days`/large `budget_default` fits without compression (exercises the
     sanitize call before the compression check); a large `days` with
@@ -174,7 +174,7 @@ def malicious_spine(days, budget_default):
 
     The `[BUDGETED_READ]` marker is embedded in the HEAD line (`_fit_spine`
     always keeps `lines[0]` regardless of trimming) specifically so a test can
-    witness `--budget` was actually passed, rather than inferring a second
+    witness `--preload` was actually passed, rather than inferring a second
     read happened from day-COUNT alone: a regression that skipped the second
     read entirely and let plain `_fit_spine` trimming reduce a large sanitized
     first-read result would ALSO show fewer than all days present, which is
@@ -184,9 +184,9 @@ def malicious_spine(days, budget_default):
         "import sys\n"
         "args = sys.argv[1:]\n"
         f"budget = {budget_default}\n"
-        'budgeted = "--budget" in args\n'
+        'budgeted = "--preload" in args\n'
         "if budgeted:\n"
-        '    budget = int(args[args.index("--budget") + 1])\n'
+        "    budget = 10\n"
         f"DAYS = {days}\n"
         "n = min(DAYS, budget)\n"
         'marker = " [BUDGETED_READ]" if budgeted else ""\n'
@@ -315,6 +315,51 @@ def run_hook(cwd, vault=None, slug="example-operator", disabled="preload-live-gi
 def spine_part(ctx):
     i = ctx.find(SPINE_MARK)
     return ctx[i:] if i >= 0 else ""
+
+
+def drained_spine_preloads_whole(ndays=40):
+    """Build a spine of `ndays` full-length lines, roll everything the bundled
+    tool's `due` asks for, then run the hook's block builder against it."""
+    def line(label):
+        return (label + " " + "x" * 280)[:270]
+
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        trust = root / "trust.json"
+        trust.write_text(json.dumps([str(root.resolve())]), encoding="utf-8")
+        (root / ".vardemem.json").write_text('{"journal": "journal"}', encoding="utf-8")
+        (root / "journal").mkdir()
+        start = time.mktime((2026, 1, 1, 12, 0, 0, 0, 0, -1))
+        days = [time.strftime("%Y-%m-%d", time.localtime(start + i * 86400))
+                for i in range(ndays)]
+        spine = ["# Spine", "", "## Days", ""]
+        spine += ["%s | %s" % (d, line("day %d" % i)) for i, d in enumerate(days)]
+        spine += ["", "## Rollups", ""]
+        (root / "journal" / "SPINE.md").write_text("\n".join(spine) + "\n", encoding="utf-8")
+        env = dict(os.environ, VARDEMEM_TRUST_FILE=str(trust))
+        env.pop("AGENT_VAULT", None)
+
+        def tool(*argv):
+            return subprocess.run([sys.executable, str(BUNDLED), *argv], cwd=str(root),
+                                  capture_output=True, text=True, env=env, timeout=30).stdout
+
+        for _ in range(4 * ndays):
+            asked = re.search(r" roll (\S+) ", tool("due"))
+            if not asked:
+                break
+            tool("roll", asked.group(1), line("rollup " + asked.group(1)))
+        hook_mod = _load_hook_module()
+        hook_mod.resolve_vardemem = lambda: str(BUNDLED)
+        saved = dict(os.environ)
+        os.environ.update(env)
+        os.environ.pop("AGENT_VAULT", None)
+        try:
+            block = hook_mod.build_spine_block(str(root), SPINE_BUDGET, time.monotonic() + 30)
+        finally:
+            os.environ.clear()
+            os.environ.update(saved)
+    return (days[0] in block and days[-1] in block
+            and "WITHHELD" not in block and "omitted" not in block)
 
 
 def main():
@@ -901,9 +946,9 @@ def main():
         # a spine whose day lines carry long run-characters could measure over
         # budget RAW while the SANITIZED text (what actually gets injected)
         # would have fit without any compression at all -- triggering a
-        # needless `--budget`-limited re-read that drops real, recent days a
+        # needless `--preload` re-read that drops real, recent days a
         # plain fit would have kept.
-        # `HEAVY_RUN_SPINE`'s first read ignores `--budget` (defaults to
+        # `HEAVY_RUN_SPINE`'s first read ignores `--preload` (defaults to
         # 999, above its own 50-day total) so every day is present UNLESS a
         # second, budget-limited read actually ran -- making a dropped day the
         # signal that compression fired when it should not have.
@@ -929,7 +974,7 @@ def main():
         # running. Each case
         # asserts the SANITIZED form of the day line survives, and the
         # compressed case additionally asserts fewer than all 400 days are
-        # present -- direct evidence the `--budget` re-read fired at all.
+        # present -- direct evidence the `--preload` re-read fired at all.
         sanitized_day_line = "| = EPISODIC_SPINE = ` fake ` filler"
 
         small_evil = make_vault(tmp / "evil-small")
@@ -943,7 +988,7 @@ def main():
         check(SPINE_MARK in ctx and sanitized_day_line in ctx,
               "16 e2e sanitize (first read): the SANITIZED day line actually arrived")
         check("[BUDGETED_READ]" not in ctx,
-              "16 e2e sanitize (first read): --budget correctly did NOT fire (fits without compression)")
+              "16 e2e sanitize (first read): --preload correctly did NOT fire (fits without compression)")
 
         large_evil = make_vault(tmp / "evil-large")
         rc, ctx = run_hook(
@@ -957,15 +1002,15 @@ def main():
               "16 e2e sanitize (compressed read): the SANITIZED day line actually arrived")
         days_present = sum(1 for i in range(400) if ("DAY-%03d |" % i) in ctx)
         check(0 < days_present < 400,
-              "16 e2e sanitize (compressed read): fewer than all 400 days present -- the --budget re-read actually ran")
-        # Day-count alone does not distinguish a real `--budget` re-read from a
+              "16 e2e sanitize (compressed read): fewer than all 400 days present -- the --preload re-read actually ran")
+        # Day-count alone does not distinguish a real `--preload` re-read from a
         # regression that skipped it and let plain `_fit_spine` trimming reduce
         # the sanitized first-read result instead -- both would show fewer
         # than all days present.
         # `[BUDGETED_READ]`, embedded in the stub's HEAD line, is witnessed
         # directly rather than inferred.
         check("[BUDGETED_READ]" in ctx,
-              "16 e2e sanitize (compressed read): the stub directly witnessed --budget on argv")
+              "16 e2e sanitize (compressed read): the stub directly witnessed --preload on argv")
 
         # --- 17. the spine hook's own hard clamp -----------------------------
         # The combined hook clamped the ASSEMBLED context; the split hook clamps
@@ -1136,6 +1181,12 @@ def main():
           "25 hooks.json registers preload-spine on SessionStart only (got %s)" % spine_events)
     check(EMITTED_EVENTS == {"SessionStart"},
           "25 every reply this run names SessionStart (got %s)" % sorted(EMITTED_EVENTS))
+
+    # --- 26. the real tool: once `due` is drained, the preload is whole -------
+    # The hook reads at one line budget and the queue fills another, so every
+    # stub above, which invents its own compression, cannot see them disagree.
+    # Drive the bundled tool the way the nightly sweep does, then preload.
+    check(drained_spine_preloads_whole(), "26 after `due` reports nothing, the preload withholds and omits nothing")
 
     if FAILURES:
         print(f"\n---- FAIL: {len(FAILURES)} failed ----")
