@@ -2783,9 +2783,9 @@ def cmd_selftest(args):
     unserved = []
     for N in (40, 130, 400, 1000):
         ds, rolls = days_of(N), {}
-        for lo, hi in needed(ds, rolls, reader_budgets(N)):
+        for lo, hi in needed(ds, rolls, queued_budgets(None, N)):
             rolls[key_of(ds, lo, hi)] = Roll(hi - lo, "", "x")
-        for b in reader_budgets(N):
+        for b in (BUDGET, max(PRELOAD_LINES, floor_budget(N))):
             unserved += [(N, b) for lo, hi in cover(N, b)
                          if hi - lo > 1 and key_of(ds, lo, hi) not in rolls]
     check(not unserved, "the default queue serves every reader budget (N=40..1000)")
