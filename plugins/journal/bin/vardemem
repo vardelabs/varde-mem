@@ -1500,7 +1500,7 @@ def cmd_read(args):
     args, budget = parse_budget(args, "read")
     budget = budget or BUDGET
     if args:
-        die("usage: %s read [--budget N]" % ME)
+        die("usage: %s read [--budget N | --preload]" % ME)
     days, rollups, problems_day, roll_bad = parse()
     problems = problems_day + [r.msg for r in roll_bad]
     if problems:
