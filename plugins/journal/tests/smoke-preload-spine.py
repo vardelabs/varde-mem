@@ -317,11 +317,18 @@ def spine_part(ctx):
     return ctx[i:] if i >= 0 else ""
 
 
-def drained_spine_preloads_whole(ndays=40):
-    """Build a spine of `ndays` full-length lines, roll everything the bundled
-    tool's `due` asks for, then run the hook's block builder against it."""
+def drained_spine_preloads_whole(ndays=40, fill="x"):
+    """Build a spine of `ndays` full-length lines of `fill`, roll everything the
+    bundled tool's `due` asks for, then run the hook's block builder against it.
+    A line is as long as the tool accepts: 270 characters, cut to the byte limit
+    the tool names when it refuses a longer one."""
+    limit = None
+
     def line(label):
-        return (label + " " + "x" * 280)[:270]
+        text = (label + " " + fill * 280)[:270]
+        if limit is not None:
+            text = text.encode("utf-8")[:limit].decode("utf-8", errors="ignore")
+        return text
 
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)
@@ -332,17 +339,20 @@ def drained_spine_preloads_whole(ndays=40):
         start = time.mktime((2026, 1, 1, 12, 0, 0, 0, 0, -1))
         days = [time.strftime("%Y-%m-%d", time.localtime(start + i * 86400))
                 for i in range(ndays)]
-        spine = ["# Spine", "", "## Days", ""]
-        spine += ["%s | %s" % (d, line("day %d" % i)) for i, d in enumerate(days)]
-        spine += ["", "## Rollups", ""]
-        (root / "journal" / "SPINE.md").write_text("\n".join(spine) + "\n", encoding="utf-8")
         env = dict(os.environ, VARDEMEM_TRUST_FILE=str(trust))
         env.pop("AGENT_VAULT", None)
 
         def tool(*argv):
-            return subprocess.run([sys.executable, str(BUNDLED), *argv], cwd=str(root),
-                                  capture_output=True, text=True, env=env, timeout=30).stdout
+            done = subprocess.run([sys.executable, str(BUNDLED), *argv], cwd=str(root),
+                                  capture_output=True, text=True, env=env, timeout=30)
+            return done.stdout + done.stderr
 
+        refused = re.search(r"limit (\d+)\.", tool("put", days[0], line("probe")))
+        limit = int(refused.group(1)) if refused else None
+        spine = ["# Spine", "", "## Days", ""]
+        spine += ["%s | %s" % (d, line("day %d" % i)) for i, d in enumerate(days)]
+        spine += ["", "## Rollups", ""]
+        (root / "journal" / "SPINE.md").write_text("\n".join(spine) + "\n", encoding="utf-8")
         for _ in range(4 * ndays):
             asked = re.search(r" roll (\S+) ", tool("due"))
             if not asked:
@@ -1187,6 +1197,8 @@ def main():
     # stub above, which invents its own compression, cannot see them disagree.
     # Drive the bundled tool the way the nightly sweep does, then preload.
     check(drained_spine_preloads_whole(), "26 after `due` reports nothing, the preload withholds and omits nothing")
+    check(drained_spine_preloads_whole(fill="\u00e9\u6f22\U0001f600"),
+          "26 a spine of full-length multibyte lines also preloads whole")
 
     if FAILURES:
         print(f"\n---- FAIL: {len(FAILURES)} failed ----")
