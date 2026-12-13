@@ -545,14 +545,17 @@ def spine_configured():
 
 BUDGET = 120       # lines a read may print
 # Lines the session-start preload reads at. Sized so a worst-case read fits the
-# preload hook's byte allowance: ten lines of a 25-byte key, LINE_CHARS of text
+# preload hook's byte allowance: ten lines of a 25-byte key, LINE_BYTES of text
 # and a newline, plus the summary and trailer lines. The hook asks for it by
 # name with `read --preload`, so the two cannot drift apart.
 PRELOAD_LINES = 10
 # The `--preload` flag as parse_budget returns it, resolved once the day count
 # is known.
 PRELOAD = "preload"
-LINE_CHARS = 280   # the longest one spine line may be
+# A spine line is capped in UTF-8 bytes, not characters, because the preload
+# allowance above is in bytes and one character can take four.
+LINE_BYTES = 280
+LINE_CHARS = 280   # the longest one rule may be
 RAW_MAX = 16       # rollups up to this many days are built from raw day lines
 
 DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
@@ -1162,6 +1165,16 @@ def key_of(days, lo, hi):
     return "%s..%s" % (days[lo][0], days[hi - 1][0])
 
 
+def _fit_bytes(text, limit, marker):
+    """`text` if it fits `limit` UTF-8 bytes, else cut on a character boundary
+    and ended with `marker`, the whole still within `limit`."""
+    raw = text.encode("utf-8")
+    if len(raw) <= limit:
+        return text
+    room = limit - len(marker.encode("utf-8"))
+    return raw[:room].decode("utf-8", errors="ignore") + marker
+
+
 def check(text):
     try:
         text.encode("utf-8")
@@ -1171,9 +1184,10 @@ def check(text):
     text = " ".join(text.split())
     if not text:
         die("Empty. A spine line is one line of text.")
-    if len(text) > LINE_CHARS:
-        die("Too long: %d chars, limit %d. Compress it further."
-            % (len(text), LINE_CHARS))
+    size = len(text.encode("utf-8"))
+    if size > LINE_BYTES:
+        die("Too long: %d bytes of UTF-8, limit %d. Compress it further."
+            % (size, LINE_BYTES))
     return text
 
 
@@ -1463,11 +1477,11 @@ def roll_prompt(days, rollups, lo, hi, left):
             halves.append("  %s | %s" % (k, rollups[k].text))
         body = "\n".join(halves)
     tail = "" if not left else "\n%d more after this one." % left
-    return ("Compress %s (%d days) into one line of at most %d characters.\n"
+    return ("Compress %s (%d days) into one line of at most %d bytes of UTF-8.\n"
             "Carry only what still bears on later work. State nothing the "
             "entries below do not support.\n\n%s\n%s\n"
             "Then run: %s roll %s \"<your line>\""
-            % (key_of(days, lo, hi), hi - lo, LINE_CHARS, body, tail,
+            % (key_of(days, lo, hi), hi - lo, LINE_BYTES, body, tail,
                ME, key_of(days, lo, hi)))
 
 
@@ -1626,11 +1640,10 @@ def cmd_read(args):
                     else "%s..%s | (no session, %d days" % (ln.first, ln.last,
                                                             ln.n))
             ln2 = span + ("; %s)" % whys if whys else ")")
-            # LINE_CHARS caps what `put` accepts, but the collapse concatenates
+            # LINE_BYTES caps what `put` accepts, but the collapse concatenates
             # clauses, so 20 adjacent contentless days with distinct clauses
             # rendered as one 1,117-char line and the byte budget was advisory.
-            out.append(ln2 if len(ln2) <= LINE_CHARS
-                       else ln2[:LINE_CHARS - 5] + " ...)")
+            out.append(_fit_bytes(ln2, LINE_BYTES, " ...)"))
         else:
             out.append(ln)
     lines = out
@@ -1791,7 +1804,7 @@ def cmd_draft(args):
         print()
     print(text.rstrip())
     print()
-    print("=== compress the above into one line of at most %d chars ===" % LINE_CHARS)
+    print("=== compress the above into one line of at most %d bytes of UTF-8 ===" % LINE_BYTES)
     print("Then run: %s put %s \"<your line>\"" % (ME, args[0]))
 
 
@@ -2700,10 +2713,10 @@ def cmd_selftest(args):
     # that an intentional rewording must update this template, which is correct
     # for text that is a contract with the summarizer.
     def expect(key, n, body, tail):
-        # The prompt contract fixes this at 280. Do not share LINE_CHARS with
+        # The prompt contract fixes this at 280. Do not share LINE_BYTES with
         # production here: a changed production cap and matching expectation
         # would make this whole-artifact check pass without checking the cap.
-        return ("Compress %s (%d days) into one line of at most 280 characters.\n"
+        return ("Compress %s (%d days) into one line of at most 280 bytes of UTF-8.\n"
                 "Carry only what still bears on later work. State nothing the "
                 "entries below do not support.\n\n%s\n%s\n"
                 'Then run: %s roll %s "<your line>"'
@@ -2791,6 +2804,14 @@ def cmd_selftest(args):
     check(not unserved, "the default queue serves every reader budget (N=40..1000)")
     short = [T for T in range(1, 5000) if len(cover(T, preload_budget(T))) > preload_budget(T)]
     check(not short, "a drained preload read withholds nothing (T in 1..4999)")
+
+    print("line bytes:")
+    widths = [(ch, n) for ch in ("a", "\u00e9", "\u6f22", "\U0001f600") for n in range(400)]
+    over = [w for w in widths if len(_fit_bytes(w[0] * w[1], LINE_BYTES, " ...)").encode("utf-8")) > LINE_BYTES]
+    check(not over, "a cut line fits LINE_BYTES in 1- to 4-byte text")
+    kept = [w for w in widths if len((w[0] * w[1]).encode("utf-8")) <= LINE_BYTES
+            and _fit_bytes(w[0] * w[1], LINE_BYTES, " ...)") != w[0] * w[1]]
+    check(not kept, "a line that fits is never cut")
 
     print("orphaned() / the append-only invariant:")
     # The fixture IS the test here. An earlier version spaced days one apart
