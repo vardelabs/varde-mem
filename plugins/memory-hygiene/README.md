@@ -32,6 +32,10 @@ ends: a write-time reflex and a periodic cleanup.
   "Blocking" below).
 - **`skills/consolidate-memory/migrate.py`**: a one-shot migration from the
   auto-memory dir into the homes a tree declares (see "Migrating" below).
+- **`jobs/consolidate-memory.json`**: the dispatcher job that runs the
+  cleanup on a schedule, in the `scheduled-job-definition.v1` shape (see
+  "Deploy" below), with `skills/consolidate-memory/notify.py`, the helper it
+  sends its report through.
 
 ## Configuration
 
@@ -98,14 +102,94 @@ as `unplaced` with the reason, for the operator to place by hand: a longer body,
 an unmapped type, or a home in a repo. The migration deletes and edits no memory
 file, and a rerun records nothing new.
 
+## Deploy
+
+The plugin ships the scheduled job, so a tenant writes one entry in its
+dispatcher `jobs.json` and reads no other tenant's config. The dispatcher finds
+`jobs/consolidate-memory.json` in the installed plugin and fills in the values
+below; the job sees the plugin's install path as `$CLAUDE_PLUGIN_ROOT`, so it
+runs the scripts of the same plugin version that shipped it.
+
+```json
+"consolidate-memory": {
+  "use": "memory-hygiene/consolidate-memory",
+  "values": {"memory_dir": "...", "agent_vault": "...", "notify_command": "...", "operator_dm": "...", "working_dir": "..."}
+}
+```
+
+The five values:
+
+- `memory_dir`: the absolute auto-memory dir to consolidate, such as
+  `/home/me/.claude/projects/-home-me/memory`. The job passes it to `scan.py
+  --dir` and never derives it from the cwd, so a wrong cwd cannot point the
+  pass at another dir.
+- `agent_vault`: the absolute path of the agent's vault checkout. The job sees
+  it as `$AGENT_VAULT`, the home for MIS-ROUTED promotions.
+- `notify_command`: the tenant's notify command line, an absolute program path
+  and its arguments, such as `/home/me/.local/bin/post-to-operator me`. The
+  skill's `notify.py` splits it with shlex and runs it without a shell. It reads
+  one message on stdin as UTF-8 text, posts it to the operator DM of this agent,
+  and exits 0 only when the post landed. Point it at the operator's DM, never a
+  shared channel. `notify.py` exits non-zero, naming why, when the value is
+  empty or does not parse, the program is missing, or it fails.
+- `operator_dm`: the chat channel id of that DM. The dispatcher logs it; the
+  notify command does the posting.
+- `working_dir`: where the job runs, normally the tenant home.
+
+Config and state paths are fixed, not job values: the routing config at
+`~/.config/memory-hygiene/memory-routing.json` (see "Configuration"), the scan
+state at `~/.local/state/memory-consolidation-scan.json`, snapshots under
+`~/.local/state/memory-snapshots/`, and the cut log under
+`~/.local/state/memory-hygiene/cuts/`.
+
+What the job does:
+
+- **Schedule:** weekly, Sunday at 04:30 America/Los_Angeles, with a 45-minute
+  timeout and the `opus` model, because classifying and trimming are judgment
+  calls. `cron`, `timezone`, `model`, `timeout_seconds`, `dream`, `dream_mode`,
+  `dream_every` and `agent_log` can be overridden.
+- **Post mode:** `direct`, with no MCP servers. The job never posts to a chat
+  itself.
+- **Reporting:** the job calls the notify command at most once: on
+  `NEEDS_RUN`, with the skill's step 7 report once the pass has finished, or on
+  `ERROR`, with the scanner's warning naming the dir it looked for. A `SKIP` (a
+  healthy dir) calls nothing, so a clean run is silent. A scheduled run never
+  takes the skill's operator-requested override.
+- **Vault sync:** the dispatcher pulls `agent_vault` before the run and commits
+  nothing after it (`vault_paths` is empty). A MIS-ROUTED promotion is the only
+  vault write: the job commits the vault files it changed and pushes, as the
+  skill says. If that push fails, the fact keeps its scratch copy and the report
+  says so. The step-2 snapshot covers the memory dir only, not a vault commit.
+- **Job log line:** the job's whole final response is one line, so stdout
+  starts with the job's `expected_stdout_start`. It prints no report and no
+  `PASS: auto-memory healthy` line: the report goes only through the notify
+  command, and on `SKIP` the done line takes the place of the skill's PASS
+  line.
+- **Failure:** a notify command that exits non-zero, or a pass that cannot
+  finish, ends the run with `consolidate-memory: FAILED <reason>`. That line
+  lacks the job's `expected_stdout_start` (`consolidate-memory: done`), so the
+  dispatcher fails the run and reports it in the agent log.
+
+To check a first deploy, run the job once with the dispatcher's `--run-now`,
+then read the job log for the `consolidate-memory: done` line. On a healthy dir
+that line reads `SKIP` and nothing is posted.
+
 ## Tests
 
 ```bash
+python3 tests/smoke-consolidate-memory-job.py
 python3 tests/smoke-enforce-memory-routing.py
 python3 tests/smoke-migrate.py
 python3 tests/smoke-scan.py
 python3 tests/smoke-snapshot.py
 ```
+
+The job suite checks `jobs/consolidate-memory.json` against what this README
+and `SKILL.md` promise: the five values, direct posting through the notify
+command, silence on `SKIP`, and the `done` and `FAILED` lines. With
+`SCHEDULED_JOB_CONTRACTS` naming the dispatcher's `scheduled_job_contracts.py`,
+it also validates the job against that contract and resolves a sample tenant
+entry; without it, that half is reported as skipped.
 
 The hook suite runs `enforce-memory-routing.py` against a throwaway `$HOME`: the
 opt-in gate, trip-type matching (bare, quoted, hyphenated, and inline-commented
