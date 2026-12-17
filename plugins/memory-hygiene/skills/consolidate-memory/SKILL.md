@@ -314,7 +314,7 @@ it changes nothing outside this dir.)
 
 ### 7. Report
 
-If the operator's job posts a digest, include: before -> after file count and
+The report includes: before -> after file count and
 total size; what merged; what moved to the vault (with destination file); what was
 deleted as a canon-dup; **what the trim cut**, as each file's before -> after size
 and a few-word gist of each cut fact, plus the full path to the cut log; any budget left
@@ -336,10 +336,28 @@ event and review happens after it. Deleting the branch does not unpublish anythi
 GitHub retains a PR's commits at `refs/pull/<N>/head` for the life of the repo. So a
 leaked credential must be ROTATED, and a leaked identifier or person's name is public.
 
+**Scheduled runs.** The plugin ships the job as `jobs/consolidate-memory.json`;
+the plugin README's "Deploy" section turns it on. The job passes the absolute
+memory dir from `$CONSOLIDATE_MEMORY_DIR` and never takes the step-1 override. It
+posts nothing to a chat itself. It sends a message only through the tenant notify
+command, which posts to the operator DM of the agent that ran the pass.
+`notify.py` beside this file runs that command line from
+`$CONSOLIDATE_MEMORY_NOTIFY` without a shell, and fails loud when it cannot:
+
+- `NEEDS_RUN`: this step's report, once, after the pass has finished.
+- `ERROR`: the scanner's warning, naming the memory dir it looked for.
+- `SKIP`: nothing. A healthy dir is silent.
+
+The job's last line is `consolidate-memory: done (...)`, or
+`consolidate-memory: FAILED <reason>` when the notify command fails or the pass
+cannot finish, which fails the run. The dispatcher pulls `$AGENT_VAULT` before
+the run and commits nothing after it, so a MIS-ROUTED promotion is committed and
+pushed by the pass itself (step 3).
+
 ## Notes
 
-- Invoked by each tenant's own scheduled job and on demand. The job points here by
-  skill name; this skill self-locates its scripts.
+- Invoked by the plugin's scheduled job (above) and on demand. The job points here
+  by skill name; this skill self-locates its scripts.
 - The deterministic scanner is the only cheap gate; steps 3-5 are judgment and must
   be done by reading the actual files.
 - Routing targets follow the tenant's own vault layout. The companion
