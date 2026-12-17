@@ -120,7 +120,7 @@ OPT-IN PER TENANT with a config under the trusted (passwd/token) home at
 `<home>/.config/journal/journal-entry.json`, never derived from `$HOME`;
 set an absolute `$JOURNAL_CONFIG_DIR` to place it elsewhere. See
 `journal-entry.config.example.json`. Disable by naming `enforce-journal-entry`
-in `$JOURNAL_DISABLED` (the legacy `$HARNESS_MANAGEMENT_DISABLED` is honored).
+in `$JOURNAL_DISABLED`.
 
 FAIL OPEN, ALWAYS: any uncertainty lets the session end. A malformed payload,
 a missing/oversized/slow transcript, an invalid session_id, an unwritable
@@ -223,16 +223,9 @@ def log(msg: str) -> None:
 
 
 def disabled() -> bool:
-    """True when this hook is named in $JOURNAL_DISABLED, or in the legacy
-    $HARNESS_MANAGEMENT_DISABLED it shipped under in the monolith. The legacy
-    var also honors the `stop-gate` umbrella token the shared substrate
-    accepted, so a tenant who set it before the move stays disabled."""
-    def named(var):
-        return {p.strip() for p in os.environ.get(var, "").split(",") if p.strip()}
-    if HOOK_NAME in named("JOURNAL_DISABLED"):
-        return True
-    legacy = named("HARNESS_MANAGEMENT_DISABLED")
-    return HOOK_NAME in legacy or "stop-gate" in legacy
+    """True when this hook is named in $JOURNAL_DISABLED, the one switch."""
+    named = {p.strip() for p in os.environ.get("JOURNAL_DISABLED", "").split(",") if p.strip()}
+    return HOOK_NAME in named
 
 
 def read_regular(path: Path):

@@ -37,9 +37,8 @@ Failure      Silent-but-visible, never blocking. A read that times out or exits
 Absent tool  A tenant with no spine resolves nothing
              and injects nothing. No note, no error.
 
-Disable with `preload-spine` named in $JOURNAL_DISABLED (the legacy
-$HARNESS_MANAGEMENT_DISABLED is still honored) -- the escape hatch for a
-spine-less host.
+Disable with `preload-spine` named in $JOURNAL_DISABLED -- the escape hatch
+for a spine-less host.
 
 Hook input: JSON on stdin (SessionStart payload; only cwd is read).
 SessionStart also fires after a compaction, with source `compact`, so the
@@ -178,24 +177,11 @@ def log(msg: str) -> None:
 
 
 def _disabled(component: str = "preload-spine") -> bool:
-    """True if `component` is disabled by env.
-
-    $JOURNAL_DISABLED is the current switch and is checked FIRST. The legacy
-    $HARNESS_MANAGEMENT_DISABLED, under which this hook shipped in the monolith,
-    is still honored -- for `component` itself and, since the old combined hook
-    was disabled by `preload-session-cache`, for that name too as a
-    compatibility switch for the extracted spine hook."""
+    """True if `component` is named in $JOURNAL_DISABLED, the one switch."""
     journal = {
         s.strip() for s in os.environ.get("JOURNAL_DISABLED", "").split(",") if s.strip()
     }
-    if component in journal:
-        return True
-    legacy = {
-        s.strip() for s in os.environ.get("HARNESS_MANAGEMENT_DISABLED", "").split(",") if s.strip()
-    }
-    return component in legacy or (
-        component == "preload-spine" and "preload-session-cache" in legacy
-    )
+    return component in journal
 
 
 def resolve_vault() -> Path | None:

@@ -78,8 +78,7 @@ index over the Journal) into agent context at session start. SessionStart also
 fires after a compaction, with source `compact`, so the spine returns then too.
 It moved here from the monolith because the spine is a VardeMem artifact,
 built by `vardemem` and read by every agent. The hook finds the tool from its own path, never from `$PATH` or
-`$HOME`. Disable via `$JOURNAL_DISABLED`
-(legacy `$HARNESS_MANAGEMENT_DISABLED` honored). Tests:
+`$HOME`. Disable via `$JOURNAL_DISABLED`. Tests:
 `tests/smoke-preload-spine.py`.
 
 ## `remind-journal-owed.py` (UserPromptSubmit + PreCompact)
@@ -103,8 +102,9 @@ plugin is enabled. A host whose scheduled tick already reminds names
 ## Disabling
 
 Name a hook in `$JOURNAL_DISABLED` (comma-separated) to turn it off for a
-tenant; the legacy `$HARNESS_MANAGEMENT_DISABLED`, under which these shipped in
-the monolith, is still honored.
+tenant. It is the only switch: the variable these hooks honored before they
+moved here no longer disables them, and neither do their old names
+(`enforce-daily-note-tags`, the `stop-gate` umbrella, `preload-session-cache`).
 
 ## Testing
 
