@@ -87,8 +87,10 @@ python3 "$SKILL_DIR/scan.py" --dir "$MEMDIR"
 ```
 
 - **`VERDICT: SKIP`** -> the dir is healthy. On a SCHEDULED run: output one line
-  (`PASS: auto-memory healthy (N files)`) and STOP, PASS-silent. On an
-  OPERATOR-REQUESTED run, the override below applies.
+  (`PASS: auto-memory healthy (N files)`) and STOP, PASS-silent. Under the
+  plugin's shipped job (see "Scheduled runs" below), the job's own
+  `consolidate-memory: done (SKIP, silent)` line takes the place of this PASS
+  line. On an OPERATOR-REQUESTED run, the override below applies.
   - **Override, operator-requested runs only** ("consolidate my memory", "memory
     hygiene pass"): a SKIP does not end the run. Read the memories, report any
     PLUGIN-SCOPED proposals (step 7), then stop. Skip steps 2 and 4-6 (including 4b).
@@ -348,9 +350,12 @@ command, which posts to the operator DM of the agent that ran the pass.
 - `ERROR`: the scanner's warning, naming the memory dir it looked for.
 - `SKIP`: nothing. A healthy dir is silent.
 
-The job's last line is `consolidate-memory: done (...)`, or
-`consolidate-memory: FAILED <reason>` when the notify command fails or the pass
-cannot finish, which fails the run. The dispatcher pulls `$AGENT_VAULT` before
+The job's whole final response is one line, `consolidate-memory: done (...)`,
+or `consolidate-memory: FAILED <reason>` when the notify command fails or the
+pass cannot finish, which fails the run. The done line is the job's
+`expected_stdout_start`, so the job prints nothing before or after it: not the
+PASS line above, and not this step's report, which goes only through the notify
+command. The dispatcher pulls `$AGENT_VAULT` before
 the run and commits nothing after it, so a MIS-ROUTED promotion is committed and
 pushed by the pass itself (step 3).
 

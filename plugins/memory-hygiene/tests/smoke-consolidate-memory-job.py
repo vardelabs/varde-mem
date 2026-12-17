@@ -81,6 +81,11 @@ def check_local(job):
     failed_line = re.search(r"`(consolidate-memory: FAILED[^`]*)`", prompt)
     check(failed_line is not None and done not in failed_line.group(1),
           "the FAILED line lacks expected_stdout_start, so a failed notify fails the run")
+    check("whole final response is exactly one summary line" in prompt and "no text before it" in prompt,
+          "the prompt makes the summary the whole final response, so stdout starts with expected_stdout_start")
+    check("Do not print the skill's scheduled-SKIP `PASS: auto-memory healthy` line" in prompt
+          and "the step 7 report" in prompt.split("FINAL RESPONSE.", 1)[-1],
+          "the prompt keeps the skill's PASS line and the report out of stdout")
     check("VERDICT: NEEDS_RUN, once the pass has finished" in prompt and "VERDICT: ERROR: send" in prompt,
           "the prompt notifies on NEEDS_RUN (after the pass) and on ERROR")
     check("On VERDICT: SKIP, call nothing" in prompt, "the prompt calls nothing on SKIP")
@@ -110,6 +115,10 @@ def check_docs(job):
     skill = SKILL.read_text(encoding="utf-8")
     check("jobs/consolidate-memory.json" in skill and "notify.py" in skill,
           "SKILL.md points scheduled runs at the shipped job and notify.py")
+    check("`consolidate-memory: done (SKIP, silent)` line takes the place of this PASS" in skill,
+          "SKILL.md's scheduled SKIP step defers to the job's done line")
+    check("whole final response is one line" in skill and "whole final response is one line" in readme,
+          "SKILL.md and README say the done line is the job's whole final response")
     check("If the operator's job posts a digest" not in skill,
           "SKILL.md no longer leaves the report to a tenant's own job")
     for text, name in ((readme, "README"), (skill, "SKILL.md")):

@@ -160,6 +160,11 @@ What the job does:
   vault write: the job commits the vault files it changed and pushes, as the
   skill says. If that push fails, the fact keeps its scratch copy and the report
   says so. The step-2 snapshot covers the memory dir only, not a vault commit.
+- **Job log line:** the job's whole final response is one line, so stdout
+  starts with the job's `expected_stdout_start`. It prints no report and no
+  `PASS: auto-memory healthy` line: the report goes only through the notify
+  command, and on `SKIP` the done line takes the place of the skill's PASS
+  line.
 - **Failure:** a notify command that exits non-zero, or a pass that cannot
   finish, ends the run with `consolidate-memory: FAILED <reason>`. That line
   lacks the job's `expected_stdout_start` (`consolidate-memory: done`), so the
