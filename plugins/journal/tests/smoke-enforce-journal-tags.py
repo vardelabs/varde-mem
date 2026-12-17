@@ -54,7 +54,6 @@ def run(payload, home, env=None, timeout=5):
     # hermetic and never reads the developer's real config.
     e["JOURNAL_CONFIG_DIR"] = str(Path(home) / CFG_DIR)
     e.pop("JOURNAL_DISABLED", None)
-    e.pop("HARNESS_MANAGEMENT_DISABLED", None)
     if env:
         e.update(env)
     try:
@@ -222,15 +221,12 @@ with tempfile.TemporaryDirectory() as tmp:
           run(w(UNTAGGED), home, env={"JOURNAL_DISABLED": "enforce-journal-tags"})[0] is False)
     check("a DIFFERENT hook named in JOURNAL_DISABLED -> still denies",
           run(w(UNTAGGED), home, env={"JOURNAL_DISABLED": "some-other-hook"})[0] is True)
-    check("legacy HARNESS_MANAGEMENT_DISABLED still honored -> no-op",
-          run(w(UNTAGGED), home, env={"HARNESS_MANAGEMENT_DISABLED": "enforce-journal-tags"})[0] is False)
-    check("a DIFFERENT hook named in legacy HARNESS_MANAGEMENT_DISABLED -> still denies",
-          run(w(UNTAGGED), home, env={"HARNESS_MANAGEMENT_DISABLED": "some-other-hook"})[0] is True)
-    # The OLD monolith name disables ONLY through the legacy var, so a tenant who
-    # set it there before the rename stays disabled.
-    check("legacy name enforce-daily-note-tags in legacy var -> no-op",
-          run(w(UNTAGGED), home, env={"HARNESS_MANAGEMENT_DISABLED": "enforce-daily-note-tags"})[0] is False)
-    check("legacy name in the NEW JOURNAL_DISABLED -> still denies (new var, new name only)",
+    # The retired pre-move variable no longer disables the hook under either
+    # name: $JOURNAL_DISABLED, with the current name, is the only switch.
+    check("retired HARNESS_MANAGEMENT_DISABLED, either name -> still denies",
+          run(w(UNTAGGED), home, env={"HARNESS_MANAGEMENT_DISABLED":
+                                      "enforce-journal-tags,enforce-daily-note-tags"})[0] is True)
+    check("old name enforce-daily-note-tags in JOURNAL_DISABLED -> still denies (current name only)",
           run(w(UNTAGGED), home, env={"JOURNAL_DISABLED": "enforce-daily-note-tags"})[0] is True)
 
     # ---- config hardening ----

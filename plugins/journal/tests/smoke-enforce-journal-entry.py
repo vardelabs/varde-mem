@@ -59,7 +59,7 @@ def run(payload, home, env=None, timeout=5):
     # $HOME. Point it at the throwaway home's config dir so the
     # suite stays hermetic and never reads the developer's real config.
     e["JOURNAL_CONFIG_DIR"] = str(Path(home) / CFG_DIR)
-    e.pop("JOURNAL_DISABLED", None); e.pop("HARNESS_MANAGEMENT_DISABLED", None)
+    e.pop("JOURNAL_DISABLED", None)
     e.pop("AGENT_VAULT", None)
     e.pop("TMPDIR", None)
     if env:
@@ -160,17 +160,20 @@ with tempfile.TemporaryDirectory() as tmp:
     check("disabled by name in $JOURNAL_DISABLED: silent",
           run(payload(sid, str(t.path), str(repo)), home,
               {**env_vault, "JOURNAL_DISABLED": "x,enforce-journal-entry"}) == (False, ""))
-    check("disabled via legacy $HARNESS_MANAGEMENT_DISABLED: silent",
-          run(payload(sid, str(t.path), str(repo)), home,
-              {**env_vault, "HARNESS_MANAGEMENT_DISABLED": "enforce-journal-entry"}) == (False, ""))
-    check("disabled via legacy $HARNESS_MANAGEMENT_DISABLED=stop-gate umbrella: silent",
-          run(payload(sid, str(t.path), str(repo)), home,
-              {**env_vault, "HARNESS_MANAGEMENT_DISABLED": "x,stop-gate"}) == (False, ""))
-    check("$JOURNAL_DISABLED=stop-gate does NOT disable (umbrella is legacy-only): BLOCK",
+    check("$JOURNAL_DISABLED=stop-gate does NOT disable (not a hook name): BLOCK",
           run(payload(sid, str(t.path), str(repo)), home,
               {**env_vault, "JOURNAL_DISABLED": "stop-gate"})[0] is True)
     check("stop_hook_active: silent",
           run(payload(sid, str(t.path), str(repo), active=True), home, env_vault) == (False, ""))
+
+    # The retired pre-move variable, and its stop-gate umbrella, no longer
+    # disable the hook: $JOURNAL_DISABLED is the only switch. A fresh session,
+    # because the one above has spent its block.
+    sid, t = new_session(tmp, "retiredvar")
+    t.prompt(); t.call("Edit", {"file_path": str(repo / "a.py"), "old_string": "a", "new_string": "b"})
+    check("the retired $HARNESS_MANAGEMENT_DISABLED no longer disables: BLOCK",
+          run(payload(sid, t.write(), str(repo)), home,
+              {**env_vault, "HARNESS_MANAGEMENT_DISABLED": "enforce-journal-entry,stop-gate"})[0] is True)
 
     sid, t = new_session(tmp, "qa")
     t.prompt("what does this do?"); t.call("Read", {"file_path": str(repo / "a.py")})
@@ -495,7 +498,7 @@ with tempfile.TemporaryDirectory() as tmp:
     sid, t = new_session(tmp, "concurrent")
     t.prompt(); t.call("Edit", {"file_path": str(repo / "a.py"), "old_string": "a", "new_string": "b"})
     tp = t.write()
-    e = dict(os.environ); e.update({"HOME": str(home), "JOURNAL_CONFIG_DIR": str(Path(home) / CFG_DIR), **env_vault}); e.pop("JOURNAL_DISABLED", None); e.pop("HARNESS_MANAGEMENT_DISABLED", None)
+    e = dict(os.environ); e.update({"HOME": str(home), "JOURNAL_CONFIG_DIR": str(Path(home) / CFG_DIR), **env_vault}); e.pop("JOURNAL_DISABLED", None)
     def race(payloads):
         """Start every process, feed all stdins, THEN collect, so they overlap."""
         procs = [subprocess.Popen([sys.executable, str(HOOK)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,

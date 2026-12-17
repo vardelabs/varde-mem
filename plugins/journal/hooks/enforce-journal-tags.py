@@ -136,9 +136,7 @@ overrides, else it sits under the trusted (passwd/token) home:
     }
 
 Disable entirely (even with a config present) by naming `enforce-journal-tags` in
-$JOURNAL_DISABLED. The legacy $HARNESS_MANAGEMENT_DISABLED, under which this hook
-shipped in the monolith as `enforce-daily-note-tags`, still disables it under EITHER
-name, so a tenant who disabled the old name stays disabled after the rename.
+$JOURNAL_DISABLED.
 
 FAIL OPEN, ALWAYS. A PreToolUse deny blocks real work, so every uncertainty resolves to
 "allow": a malformed payload, an unusable config, an unreadable file, or any unexpected
@@ -161,9 +159,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from agent_home import env_override_or_home  # noqa: E402  (sibling module)
 
 HOOK_NAME = "enforce-journal-tags"
-# The name this hook shipped under in the monolith. Honored ONLY in the legacy
-# disable var, so a tenant who disabled it there stays disabled after the rename.
-LEGACY_HOOK_NAME = "enforce-daily-note-tags"
 CONFIG_FILE = "journal-tags.json"
 # Config is disk-located, never derived from a spoofable $HOME: an absolute
 # $JOURNAL_CONFIG_DIR overrides, else <trusted home>/.config/journal. Resolved
@@ -224,19 +219,9 @@ CODE_SPAN_RE = re.compile(r"`[^`]*`")
 
 
 def _disabled() -> bool:
-    """True when this hook is disabled by name. $JOURNAL_DISABLED takes the
-    current name only; the legacy $HARNESS_MANAGEMENT_DISABLED it shipped under
-    in the monolith honors EITHER name, so a tenant who disabled the old
-    `enforce-daily-note-tags` there stays disabled after the rename."""
-    for var, names in (
-        ("JOURNAL_DISABLED", (HOOK_NAME,)),
-        ("HARNESS_MANAGEMENT_DISABLED", (HOOK_NAME, LEGACY_HOOK_NAME)),
-    ):
-        raw = os.environ.get(var, "")
-        present = {p.strip() for p in raw.split(",") if p.strip()}
-        if present.intersection(names):
-            return True
-    return False
+    """True when this hook is named in $JOURNAL_DISABLED, the one switch."""
+    raw = os.environ.get("JOURNAL_DISABLED", "")
+    return HOOK_NAME in {p.strip() for p in raw.split(",") if p.strip()}
 
 
 def _log(msg: str) -> None:

@@ -27,8 +27,8 @@ Covers, in order:
   7. recency              -- the fit keeps the NEWEST lines, not the oldest
   8. no handoff           -- a missing/unslugged cache still gets its spine;
                              the cache-side note belongs to the cache hook
-  9. disable switch       -- `preload-spine` in $JOURNAL_DISABLED (or the legacy
-                             $HARNESS_MANAGEMENT_DISABLED)
+  9. disable switch       -- `preload-spine` in $JOURNAL_DISABLED, and only
+                             there
  10. _fit_spine hard clamp -- an oversized HEAD line alone cannot push the
                              return past `allowance`
  11. read timeout         -- a read that times out gets the visible note
@@ -578,16 +578,12 @@ def main():
                            journal_disabled="x,preload-spine")
         check(rc == 0 and SPINE_MARK not in ctx,
               "9 disabled: `preload-spine` in $JOURNAL_DISABLED suppresses the phase")
+        # The retired pre-move variable (run_hook's `disabled`) no longer
+        # suppresses the spine, by its own name or by `preload-session-cache`.
         rc, ctx = run_hook(cwd=primary, vault=primary, home=primary_home,
-                           disabled="preload-live-github,preload-spine")
-        check(rc == 0 and SPINE_MARK not in ctx,
-              "9 legacy: `preload-spine` in $HARNESS_MANAGEMENT_DISABLED still suppresses")
-        # The handoff force-load lives in preload-session-cache.py and is unaffected
-        # there; this file only owns the spine switch.
-        rc, ctx = run_hook(cwd=primary, vault=primary, home=primary_home,
-                           disabled="preload-live-github,preload-session-cache")
-        check(rc == 0 and SPINE_MARK not in ctx,
-              "9 legacy switch: `preload-session-cache` still suppresses the spine")
+                           disabled="preload-live-github,preload-spine,preload-session-cache")
+        check(rc == 0 and SPINE_MARK in ctx,
+              "9 retired: $HARNESS_MANAGEMENT_DISABLED no longer suppresses the spine")
 
         # A payload naming another event still gets a SessionStart reply; case 25
         # checks every reply's event name.
@@ -658,19 +654,15 @@ def main():
             ok_home = make_home(root / "ok-home")
             hook_mod.resolve_vardemem = lambda p=str(ok_home / VARDEMEM_REL): p
             # Direct call, not run_hook(): _disabled() reads THIS process's
-            # real os.environ, so an ambient disable in EITHER var (the new
-            # JOURNAL_DISABLED or the legacy HARNESS_MANAGEMENT_DISABLED) would
+            # real os.environ, so an ambient JOURNAL_DISABLED would
             # short-circuit build_spine_block before the deadline logic under
-            # test runs. Pop and restore both.
-            _real_disabled = os.environ.pop("HARNESS_MANAGEMENT_DISABLED", None)
+            # test runs. Pop and restore it.
             _real_jdisabled = os.environ.pop("JOURNAL_DISABLED", None)
             try:
                 block = hook_mod.build_spine_block(
                     str(vault), 4096, time.monotonic() - 1.0)
             finally:
                 hook_mod.resolve_vardemem = _real_resolver
-                if _real_disabled is not None:
-                    os.environ["HARNESS_MANAGEMENT_DISABLED"] = _real_disabled
                 if _real_jdisabled is not None:
                     os.environ["JOURNAL_DISABLED"] = _real_jdisabled
             check("did not produce a read" in block,
@@ -741,11 +733,10 @@ def main():
         fence_budget_home = make_home(tmp / "fence-budget-home")
         real_resolver_fb = hook_mod.resolve_vardemem
         hook_mod.resolve_vardemem = lambda p=str(fence_budget_home / VARDEMEM_REL): p
-        # Same direct-call env leak as case 11: an ambient disable in EITHER
-        # var would make build_spine_block return "" for every allowance below,
+        # Same direct-call env leak as case 11: an ambient JOURNAL_DISABLED
+        # would make build_spine_block return "" for every allowance below,
         # trivially passing the check. The 700 case returns "" regardless, under
         # SPINE_MIN_ALLOWANCE; 1500 and 4096 are the ones the leak was hiding.
-        _real_disabled_fb = os.environ.pop("HARNESS_MANAGEMENT_DISABLED", None)
         _real_jdisabled_fb = os.environ.pop("JOURNAL_DISABLED", None)
         try:
             for tight_allowance in (700, 1500, 4096):
@@ -765,8 +756,6 @@ def main():
                           "actually returns content, not a vacuous \"\"" % tight_allowance)
         finally:
             hook_mod.resolve_vardemem = real_resolver_fb
-            if _real_disabled_fb is not None:
-                os.environ["HARNESS_MANAGEMENT_DISABLED"] = _real_disabled_fb
             if _real_jdisabled_fb is not None:
                 os.environ["JOURNAL_DISABLED"] = _real_jdisabled_fb
 
